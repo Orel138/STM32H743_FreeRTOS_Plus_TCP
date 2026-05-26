@@ -89,9 +89,8 @@ extern void IP_SUPPORT_Printf( const char *pcFormatString, ... );
 #define ipconfigUSE_CALLBACKS (ipconfigENABLE)
 
 /* Blink LEDS on transmission and reception */
-#include "network_leds.h"
-#define iptraceNETWORK_INTERFACE_RECEIVE()    NETWORK_LEDS_HandleRx()
-#define iptraceNETWORK_INTERFACE_TRANSMIT()   NETWORK_LEDS_HandleTx()
+//#define iptraceNETWORK_INTERFACE_RECEIVE()    NETWORK_LEDS_HandleRx()
+//#define iptraceNETWORK_INTERFACE_TRANSMIT()   NETWORK_LEDS_HandleTx()
 
 /* Limit number of datagrams queued on UDP socket */
 #define ipconfigUDP_MAX_RX_PACKETS (5U)
