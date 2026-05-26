@@ -1,0 +1,12 @@
+# STM32 Project output
+**/Debug/
+**/Release/
+
+# Eclipse launch configuration
+*.launch
+
+# Eclipse settings
+*.settings/
+
+# VSCode
+.vscode/
