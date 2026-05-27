@@ -5,16 +5,18 @@
  * 1 then FreeRTOS_debug_printf should be defined to the function used to print
  * out the debugging messages. */
 #define ipconfigHAS_DEBUG_PRINTF (ipconfigENABLE)
-extern void IP_SUPPORT_DebugPrintf( const char *pcFormatString, ... );
-#define FreeRTOS_debug_printf( X ) IP_SUPPORT_DebugPrintf X
+//extern void IP_SUPPORT_DebugPrintf( const char *pcFormatString, ... );
+//#define FreeRTOS_debug_printf( X ) IP_SUPPORT_DebugPrintf X
+#define FreeRTOS_debug_printf( X ) LogInfo ( X )
 
 /* Set to 1 to print out non debugging messages, for example the output of the
  * FreeRTOS_netstat() command, and ping replies. If ipconfigHAS_PRINTF is set to 1
  * then FreeRTOS_printf should be set to the function used to print out the
  * messages. */
 #define ipconfigHAS_PRINTF (ipconfigENABLE)
-extern void IP_SUPPORT_Printf( const char *pcFormatString, ... );
-#define FreeRTOS_printf( X ) IP_SUPPORT_Printf X
+//extern void IP_SUPPORT_Printf( const char *pcFormatString, ... );
+//#define FreeRTOS_printf( X ) IP_SUPPORT_Printf X
+#define FreeRTOS_printf( X ) LogInfo ( X )
 
 /* Define the byte order of the target MCU (the MCU FreeRTOS+TCP is executing
  * on). Valid options are pdFREERTOS_BIG_ENDIAN and pdFREERTOS_LITTLE_ENDIAN. */

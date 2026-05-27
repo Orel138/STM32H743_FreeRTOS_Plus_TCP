@@ -166,6 +166,26 @@ SECTIONS
     . = ALIGN(8);
   } >RAM_D1
 
+  /*
+  ** Locate ethernet DMA descriptors and packet buffers in D2 RAM which can be accessed by Ethernet DMA
+  ** DMA descriptors are located first, with a corresponding MPU entry to disable caching over 1KB occupied
+  */
+  .EthDMADescripSection (NOLOAD) :
+  {
+    *(.TxDescripSection)
+    *(.RxDescripSection)
+    . = ALIGN(0x400);
+  } >RAM_D2
+
+  /*
+  ** Ethernet buffers are located second, with an MPU entry covering entire D2 RAM.
+  ** NetworkInterface driver flushes cache before and after DMA transfers
+  */
+  .EthBuffersSection (NOLOAD) :
+  {
+    *(.EthBuffersSection)
+  } >RAM_D2
+
   /* Remove information from the standard libraries */
   /DISCARD/ :
   {

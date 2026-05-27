@@ -22,11 +22,21 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <stdio.h>
+#include <stdlib.h>
+
 #include "logging_levels.h"
 #define LOG_LEVEL LOG_DEBUG
 #include "logging.h"
+
+/* FreeRTOS-Kernel */
 #include "FreeRTOS.h"
 #include "task.h"
+
+/* FreeRTOS+TCP */
+#include <FreeRTOS_IP.h>
+#include <FreeRTOS_Sockets.h>
+#include <NetworkInterface.h>
 
 #include "cli.h"
 /* USER CODE END Includes */
@@ -38,6 +48,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+
+/** @brief Index of MAC to use */
+#define MAC_INDEX (0U)
 
 /* USER CODE END PD */
 
@@ -82,10 +95,39 @@ static void MPU_Config(void);
 static void MX_GPIO_Init(void);
 /* USER CODE BEGIN PFP */
 
+/* From: Libs/FreeRTOS-Plus-TCP/source/portable/NetworkInterface/STM32/NetworkInterface.c */
+NetworkInterface_t* pxSTM32_FillInterfaceDescriptor(BaseType_t xEMACIndex, NetworkInterface_t * pxInterface);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+/** @brief Network interface and endpoint definition for adapter */
+static NetworkInterface_t stInterfaces[1];
+static NetworkEndPoint_t stEndPoints[1];
+
+/** @brief MAC address to be adapted and used for interface */
+static uint8_t abyMACAddress[] = {0x00U, 0x80U, 0xE1U, 0x00U, 0x00U, 0x00U};
+
+/** @brief Static IP address to use */
+static const uint8_t auiIPAddress[] = { 192, 168, 1, 63 };
+static const uint8_t auiNetMask[] = { 255, 255, 255, 0 };
+static const uint8_t auiGatewayAddress[] = { 192, 168, 1, 1 };
+
+/* UDP destination address */
+static const struct freertos_sockaddr stExampleDestAddr = {
+    .sin_family = FREERTOS_AF_INET,
+    .sin_address = {
+        .ulIP_IPv4 = FreeRTOS_inet_addr_quick(192, 168, 1, 182)
+    },
+    .sin_port = FreeRTOS_htons(5001U),
+};
+
+/** @brief Example task TCB (task control block), stack and handle */
+//static StaticTask_t xExampleTaskTCB;
+//static StackType_t xExampleTaskStack[configMINIMAL_STACK_SIZE * 2U];
+//static TaskHandle_t xExampleTaskHandle;
+
 static void vHeartbeatTask( void * pvParameters )
 {
     ( void ) pvParameters;
@@ -97,11 +139,109 @@ static void vHeartbeatTask( void * pvParameters )
     }
 }
 
-void vInitTask( void * pvArgs )
+/**
+ * @brief Example task, sending UDP packets periodically
+ *
+ * @param pvParameters Task parameters (not used)
+ */
+static void ExampleTask(void *pvParameters)
 {
-    BaseType_t xResult;
+    (void)pvParameters;
 
-    ( void ) pvArgs;
+    /* Here we go... */
+    LogInfo("Example task started");
+
+    /* Open UDP socket */
+    Socket_t xSocket = FreeRTOS_socket(FREERTOS_AF_INET, FREERTOS_SOCK_DGRAM, FREERTOS_IPPROTO_UDP);
+    if (FREERTOS_INVALID_SOCKET == xSocket)
+    {
+    	LogError("Failed to create UDP socket");
+    }
+
+    /* Task loop */
+    uint8_t uiCounter = 0U;
+    const size_t uiMessageLength = 1472U;
+    for (;;)
+    {
+        if (FREERTOS_INVALID_SOCKET != xSocket)
+        {
+            /* Get buffer */
+            uint8_t *pabyDataOut = (uint8_t*)FreeRTOS_GetUDPPayloadBuffer_Multi(uiMessageLength, pdMS_TO_TICKS(100), ipTYPE_IPv4);
+
+            if (NULL != pabyDataOut)
+            {
+                /* Fill buffer with counter byte */
+                memset(pabyDataOut, uiCounter, uiMessageLength);
+                uiCounter++;
+
+                /* Send data */
+                int32_t iBytesSent = FreeRTOS_sendto(xSocket,
+                                                     pabyDataOut, uiMessageLength,
+                                                     FREERTOS_ZERO_COPY,
+                                                     &stExampleDestAddr, sizeof(stExampleDestAddr));
+                if (iBytesSent <= 0)
+                {
+                    /* printf("Failed to send UDP packet: %d", iBytesSent); */
+                }
+                else
+                {
+                    /* Datagram sent successfully, reset pointer as network stack now owns buffer */
+                    pabyDataOut = NULL;
+                }
+            }
+
+            if (NULL != pabyDataOut)
+            {
+                /* Release buffer if not sent */
+                FreeRTOS_ReleaseUDPPayloadBuffer(pabyDataOut);
+                pabyDataOut = NULL;
+            }
+        }
+
+        /* Wait a while */
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
+/**
+ * @brief Hook called when FreeRTOS daemon task starts up
+ * 
+ * This is the correct place to initialize FreeRTOS+TCP stack
+ */
+void vApplicationDaemonTaskStartupHook( void )
+{
+    LogInfo("FreeRTOS started!");
+
+    /* Generate MAC address using unique identifier */
+    abyMACAddress[3] = (uint8_t)(HAL_GetUIDw0() & 0xFFU);
+    abyMACAddress[4] = (uint8_t)(HAL_GetUIDw1() & 0xFFU);
+    abyMACAddress[5] = (uint8_t)(HAL_GetUIDw2() & 0xFFU);
+    LogInfo("MAC address %02X:%02X:%02X:%02X:%02X:%02X", abyMACAddress[0], abyMACAddress[1], abyMACAddress[2], abyMACAddress[3], abyMACAddress[4], abyMACAddress[5]);
+
+    /* Initialize network interface */
+    pxSTM32_FillInterfaceDescriptor(MAC_INDEX, &stInterfaces[MAC_INDEX]);
+
+    /* Provide static address for interface */
+    FreeRTOS_FillEndPoint(&stInterfaces[MAC_INDEX],
+                          &stEndPoints[MAC_INDEX],
+                          auiIPAddress, auiNetMask, auiGatewayAddress, auiGatewayAddress,
+                          abyMACAddress);
+
+    /* Initialize the IP stack */
+    if (pdTRUE == FreeRTOS_IPInit_Multi())
+    {
+        LogInfo("IP stack initialized successfully");
+    }
+    else
+    {
+        /* Trigger breakpoint to alert developer, else reboot in production */
+        LogError("Failed to initialize IP stack");
+        asm volatile("BKPT #0");
+        for(;;);
+    }
+
+    /* Create user tasks after network is initialized */
+    BaseType_t xResult;
 
     xResult = xTaskCreate( Task_CLI, "cli", 2048, NULL, 10, NULL );
     configASSERT( xResult == pdTRUE );
@@ -109,6 +249,15 @@ void vInitTask( void * pvArgs )
     xResult = xTaskCreate( vHeartbeatTask, "Heartbeat", 128, NULL, tskIDLE_PRIORITY, NULL );
     configASSERT( xResult == pdTRUE );
 
+    xResult = xTaskCreate( ExampleTask, "UDP", 5096, NULL, tskIDLE_PRIORITY + 1U, NULL );
+    configASSERT( xResult == pdTRUE );
+}
+
+void vInitTask( void * pvArgs )
+{
+    ( void ) pvArgs;
+
+    /* This task is no longer needed as initialization moved to vApplicationDaemonTaskStartupHook */
     while( 1 )
     {
         vTaskSuspend( NULL );
@@ -161,13 +310,17 @@ int main(void)
   MX_RNG_Init();
   /* USER CODE BEGIN 2 */
 
+  srand( 12 );
+
   /* Initialize uart for logging before cli is up and running */
   vInitLoggingEarly();
   vLoggingInit();
 
   LogInfo( "HW Init Complete" );
 
-  xTaskCreate( vInitTask, "Init", 1024, NULL, 8, NULL );
+  /* Note: Task initialization now happens in vApplicationDaemonTaskStartupHook() */
+  /* No need to create vInitTask anymore as network init is in the daemon hook */
+  /* xTaskCreate( vInitTask, "Init", 1024, NULL, 8, NULL ); */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -275,7 +428,7 @@ void MX_ETH_Init(void)
   heth.Init.MediaInterface = HAL_ETH_RMII_MODE;
   heth.Init.TxDesc = DMATxDscrTab;
   heth.Init.RxDesc = DMARxDscrTab;
-  heth.Init.RxBuffLen = 1000;
+  heth.Init.RxBuffLen = 1536;
 
   /* USER CODE BEGIN MACADDRESS */
 
@@ -546,6 +699,50 @@ void vApplicationIdleHook( void )
 
 /*-----------------------------------------------------------*/
 
+/**
+ * @brief Get a random number for use in the application - required by FreeRTOS+TCP
+ *
+ * @param puiNumber Pointer to store the generated random number
+ * @return BaseType_t Returns pdTRUE if successful, pdFALSE otherwise
+ */
+BaseType_t xApplicationGetRandomNumber(uint32_t *puiNumber)
+{
+   // arc4random_buf(puiNumber, sizeof(*puiNumber));
+	*puiNumber = rand() % 10001;
+    return pdTRUE;
+}
+
+/*-----------------------------------------------------------*/
+
+/**
+ * @brief Get the next sequence number for a given source and destination address - required by FreeRTOS+TCP
+ *
+ * @param uiSourceAddress Source address
+ * @param uiSourcePort Source port
+ * @param uiDestinationAddress Destination address
+ * @param uiDestinationPort Destination port
+ *
+ * @return uint32_t Returns the next sequence number
+ */
+uint32_t ulApplicationGetNextSequenceNumber(uint32_t uiSourceAddress,
+                                            uint16_t uiSourcePort,
+                                            uint32_t uiDestinationAddress,
+                                            uint16_t uiDestinationPort)
+{
+    (void)uiSourceAddress;
+    (void)uiSourcePort;
+    (void)uiDestinationAddress;
+    (void)uiDestinationPort;
+
+    /* Generate a random sequence number */
+    uint32_t uiNextSequenceNumber;
+   // arc4random_buf(&uiNextSequenceNumber, sizeof(uiNextSequenceNumber));
+    uiNextSequenceNumber = rand() % 10001;
+    return uiNextSequenceNumber;
+}
+
+/*-----------------------------------------------------------*/
+
 /* USER CODE END 4 */
 
  /* MPU Configuration */
@@ -577,11 +774,13 @@ void MPU_Config(void)
   */
   MPU_InitStruct.Number = MPU_REGION_NUMBER1;
   MPU_InitStruct.BaseAddress = 0x30000000;
-  MPU_InitStruct.Size = MPU_REGION_SIZE_1KB;
+  MPU_InitStruct.Size = MPU_REGION_SIZE_512KB;
   MPU_InitStruct.SubRegionDisable = 0x0;
+  MPU_InitStruct.TypeExtField = MPU_TEX_LEVEL1;
   MPU_InitStruct.AccessPermission = MPU_REGION_FULL_ACCESS;
   MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_ENABLE;
   MPU_InitStruct.IsShareable = MPU_ACCESS_NOT_SHAREABLE;
+  MPU_InitStruct.IsCacheable = MPU_ACCESS_CACHEABLE;
   MPU_InitStruct.IsBufferable = MPU_ACCESS_BUFFERABLE;
 
   HAL_MPU_ConfigRegion(&MPU_InitStruct);
@@ -589,10 +788,10 @@ void MPU_Config(void)
   /** Initializes and configures the Region and the memory to be protected
   */
   MPU_InitStruct.Number = MPU_REGION_NUMBER2;
-  MPU_InitStruct.BaseAddress = 0x30004000;
-  MPU_InitStruct.Size = MPU_REGION_SIZE_16KB;
-  MPU_InitStruct.TypeExtField = MPU_TEX_LEVEL1;
+  MPU_InitStruct.Size = MPU_REGION_SIZE_1KB;
+  MPU_InitStruct.TypeExtField = MPU_TEX_LEVEL0;
   MPU_InitStruct.IsShareable = MPU_ACCESS_SHAREABLE;
+  MPU_InitStruct.IsCacheable = MPU_ACCESS_NOT_CACHEABLE;
   MPU_InitStruct.IsBufferable = MPU_ACCESS_NOT_BUFFERABLE;
 
   HAL_MPU_ConfigRegion(&MPU_InitStruct);
